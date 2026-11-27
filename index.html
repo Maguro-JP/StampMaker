@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StampMaker — スタンプメーカー</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; color: #111827; background: #f3f4f6; }
+  header { padding: 16px 24px; background: #111827; color: #fff; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; color: #d1d5db; font-size: 13px; }
+  main { display: flex; gap: 16px; padding: 16px; max-width: 1100px; margin: 0 auto; }
+  aside { width: 340px; flex-shrink: 0; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px; }
+  section.preview { flex: 1; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px; min-width: 0; }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
+  input[type="text"], select { width: 100%; padding: 8px; font-size: 14px; border: 1px solid #d1d5db; border-radius: 6px; }
+  input[type="color"] { width: 100%; height: 36px; padding: 2px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .check { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; font-weight: 400; }
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  button { padding: 8px 12px; font-size: 14px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; }
+  button.primary { background: #c73e2c; color: #fff; border-color: #c73e2c; }
+  button:hover { filter: brightness(0.96); }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  #preview { display: flex; justify-content: center; align-items: center; min-height: 320px; background: repeating-conic-gradient(#f9fafb 0% 25%, #fff 0% 50%) 0 0 / 20px 20px; border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px; overflow: auto; }
+  #preview svg { max-width: 100%; height: auto; }
+  #status { margin-top: 12px; font-size: 13px; color: #374151; min-height: 1.2em; }
+  .note { margin-top: 16px; font-size: 13px; color: #4b5563; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 12px; }
+  .note h2 { font-size: 14px; margin: 0 0 8px; }
+  .note ul { margin: 0; padding-left: 20px; }
+  @media (max-width: 760px) { main { flex-direction: column; } aside { width: auto; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>StampMaker</h1>
+  <p>名前と形を選ぶだけの、シンプルな印影（はんこ）作成ツールです。</p>
+</header>
+<main>
+  <aside aria-label="設定パネル">
+    <label for="text">文字（必須・1〜4文字）</label>
+    <input type="text" id="text" maxlength="4" value="佐藤" placeholder="例：佐藤">
+
+    <div class="row">
+      <div>
+        <label for="shape">形</label>
+        <select id="shape">
+          <option value="circle">円形</option>
+          <option value="square">角形</option>
+        </select>
+      </div>
+      <div>
+        <label for="border">枠</label>
+        <select id="border">
+          <option value="double">二重</option>
+          <option value="single">一重</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="row">
+      <div>
+        <label for="color">印影の色</label>
+        <input type="color" id="color" value="#c73e2c">
+      </div>
+      <div>
+        <label for="background">背景色</label>
+        <input type="color" id="background" value="#ffffff">
+      </div>
+    </div>
+    <label class="check"><input type="checkbox" id="transparentBg" checked> 背景を透明にする</label>
+
+    <label for="size">サイズ（px）</label>
+    <select id="size">
+      <option value="256">256</option>
+      <option value="512" selected>512</option>
+      <option value="1024">1024</option>
+    </select>
+
+    <label>プリセット</label>
+    <div class="presets">
+      <button type="button" data-preset="nin">認印</button>
+      <button type="button" data-preset="maru">丸印</button>
+      <button type="button" data-preset="kaku">角印</button>
+    </div>
+
+    <div class="actions">
+      <button type="button" class="primary" id="saveSvg">SVG保存</button>
+      <button type="button" id="exportPng">PNG出力</button>
+      <button type="button" id="saveJson">JSON保存</button>
+      <button type="button" id="loadJsonBtn">JSON読み込み</button>
+      <button type="button" id="copySvg">SVGをコピー</button>
+      <input type="file" id="loadJson" accept="application/json,.json" hidden>
+    </div>
+  </aside>
+
+  <section class="preview" aria-label="プレビュー">
+    <div id="preview"></div>
+    <p id="status" role="status">プレビューを更新しました。</p>
+    <div class="note">
+      <h2>現在の範囲</h2>
+      <ul>
+        <li>AI による画像生成はできません。形・枠・色・文字の組み合わせで印影を作ります。</li>
+        <li>文字は 2〜3 文字で縦一列、4 文字で右列→左列の 2 列に並びます。</li>
+        <li>フォントは埋め込みません。SVG は環境の明朝系フォントで表示されます（篆書体には対応しません）。</li>
+        <li>サーバー側の PNG 出力はありません。PNG はブラウザで SVG を描画して作ります。</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+// stamp_core.py と同じ仕様（stampmaker.stamp.v1）を、小さく JS で再現する。
+// 幾何学の計算は Python 版と同じ式を使っている。
+const FORMAT = "stampmaker.stamp.v1";
+const STORAGE_KEY = "stampmaker.v1";
+const FONT_FAMILY = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "MS Mincho", serif';
+const DEFAULTS = {
+  format: FORMAT, text: "佐藤", shape: "circle", border: "double",
+  color: "#c73e2c", background: "transparent", size: 512
+};
+
+function escapeXml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+function num(v) {
+  const r = Math.round(v * 100) / 100;
+  return Number.isInteger(r) ? String(r) : String(r);
+}
+function charCells(count) {
+  if (count === 1) return [[0, 0, 0.62]];
+  if (count === 2) return [[0, -0.21, 0.40], [0, 0.21, 0.40]];
+  if (count === 3) return [[0, -0.27, 0.30], [0, 0, 0.30], [0, 0.27, 0.30]];
+  return [[0.19, -0.19, 0.34], [0.19, 0.19, 0.34], [-0.19, -0.19, 0.34], [-0.19, 0.19, 0.34]];
+}
+function borderElements(spec, size) {
+  const color = spec.color;
+  const c = size / 2;
+  const outerW = size * 0.045;
+  const innerW = size * 0.02;
+  const parts = [];
+  if (spec.shape === "circle") {
+    parts.push('<circle cx="' + num(c) + '" cy="' + num(c) + '" r="' + num(size * 0.46) +
+      '" fill="none" stroke="' + color + '" stroke-width="' + num(outerW) + '"/>');
+    if (spec.border === "double") {
+      parts.push('<circle cx="' + num(c) + '" cy="' + num(c) + '" r="' + num(size * 0.375) +
+        '" fill="none" stroke="' + color + '" stroke-width="' + num(innerW) + '"/>');
+    }
+  } else {
+    const pad = size * 0.04;
+    const rx = size * 0.06;
+    parts.push('<rect x="' + num(pad) + '" y="' + num(pad) + '" width="' + num(size - 2 * pad) +
+      '" height="' + num(size - 2 * pad) + '" rx="' + num(rx) + '" fill="none" stroke="' + color +
+      '" stroke-width="' + num(outerW) + '"/>');
+    if (spec.border === "double") {
+      const pad2 = size * 0.115;
+      parts.push('<rect x="' + num(pad2) + '" y="' + num(pad2) + '" width="' + num(size - 2 * pad2) +
+        '" height="' + num(size - 2 * pad2) + '" rx="' + num(rx * 0.7) + '" fill="none" stroke="' + color +
+        '" stroke-width="' + num(innerW) + '"/>');
+    }
+  }
+  return parts;
+}
+function buildSvg(spec) {
+  const size = spec.size;
+  const c = size / 2;
+  const parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="' + size + '" height="' + size +
+    '" viewBox="0 0 ' + size + ' ' + size + '" role="img">'];
+  if (spec.background !== "transparent") {
+    parts.push('<rect width="' + size + '" height="' + size + '" fill="' + spec.background + '"/>');
+  }
+  parts.push(...borderElements(spec, size));
+  const span = size * (spec.shape === "circle" ? 0.66 : 0.72);
+  const chars = [...spec.text];
+  const cells = charCells(chars.length);
+  chars.forEach((ch, i) => {
+    const [fx, fy, ff] = cells[i];
+    parts.push('<text x="' + num(c + fx * span) + '" y="' + num(c + fy * span) +
+      '" text-anchor="middle" dominant-baseline="central" font-family=\'' + FONT_FAMILY +
+      '\' font-size="' + num(ff * span) + '" font-weight="700" fill="' + spec.color + '">' +
+      escapeXml(ch) + '</text>');
+  });
+  parts.push("</svg>");
+  return parts.join("");
+}
+
+const $ = id => document.getElementById(id);
+const statusEl = $("status");
+function setStatus(msg) { statusEl.textContent = msg; }
+
+function collectSpec() {
+  return {
+    format: FORMAT,
+    text: $("text").value.trim(),
+    shape: $("shape").value,
+    border: $("border").value,
+    color: $("color").value,
+    background: $("transparentBg").checked ? "transparent" : $("background").value,
+    size: parseInt($("size").value, 10)
+  };
+}
+function applySpec(spec) {
+  $("text").value = spec.text || "";
+  $("shape").value = spec.shape || "circle";
+  $("border").value = spec.border || "double";
+  $("color").value = spec.color || "#c73e2c";
+  $("transparentBg").checked = !spec.background || spec.background === "transparent";
+  if (spec.background && spec.background !== "transparent") $("background").value = spec.background;
+  $("size").value = String(spec.size || 512);
+  $("background").disabled = $("transparentBg").checked;
+}
+function update() {
+  const spec = collectSpec();
+  if (!spec.text) { setStatus("文字を入力してください。"); return; }
+  if ([...spec.text].length > 4) { setStatus("文字は4文字以内にしてください。"); return; }
+  try {
+    $("preview").innerHTML = buildSvg(spec);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(spec));
+    setStatus("プレビューを更新しました。");
+  } catch (e) {
+    setStatus("プレビューを作れませんでした: " + e.message);
+  }
+}
+function download(blob, filename) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+const PRESETS = {
+  nin: { shape: "circle", border: "double" },
+  maru: { shape: "circle", border: "single" },
+  kaku: { shape: "square", border: "double" }
+};
+document.querySelectorAll("[data-preset]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const p = PRESETS[btn.dataset.preset];
+    $("shape").value = p.shape;
+    $("border").value = p.border;
+    update();
+    setStatus("プリセット「" + btn.textContent + "」を適用しました。");
+  });
+});
+
+$("saveSvg").addEventListener("click", async () => {
+  const spec = collectSpec();
+  if (!spec.text) { setStatus("文字を入力してください。"); return; }
+  try {
+    const res = await fetch("/api/stamp?format=svg", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(spec)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || ("サーバーエラー: " + res.status));
+    }
+    download(await res.blob(), "stamp.svg");
+    setStatus("SVG をサーバーから保存しました。");
+  } catch (e) {
+    // サーバーが動いていない場合は、ブラウザ内で作った SVG で保存する。
+    download(new Blob([buildSvg(spec)], { type: "image/svg+xml" }), "stamp.svg");
+    setStatus("サーバーに接続できなかったため、ブラウザ内で作った SVG を保存しました。");
+  }
+});
+
+$("exportPng").addEventListener("click", () => {
+  const spec = collectSpec();
+  if (!spec.text) { setStatus("文字を入力してください。"); return; }
+  const svg = buildSvg(spec);
+  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = spec.size; canvas.height = spec.size;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0, spec.size, spec.size);
+    URL.revokeObjectURL(url);
+    canvas.toBlob(blob => {
+      if (blob) { download(blob, "stamp.png"); setStatus("PNG を出力しました。"); }
+      else setStatus("PNG を作れませんでした。");
+    }, "image/png");
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); setStatus("PNG を作れませんでした。"); };
+  img.src = url;
+});
+
+$("saveJson").addEventListener("click", () => {
+  const spec = collectSpec();
+  download(new Blob([JSON.stringify(spec, null, 2)], { type: "application/json" }), "stamp.json");
+  setStatus("JSON を保存しました。");
+});
+$("loadJsonBtn").addEventListener("click", () => $("loadJson").click());
+$("loadJson").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const spec = JSON.parse(await file.text());
+    if (spec.format && spec.format !== FORMAT) throw new Error("format が stampmaker.stamp.v1 ではありません");
+    applySpec(Object.assign({}, DEFAULTS, spec));
+    update();
+    setStatus("JSON を読み込みました。");
+  } catch (err) {
+    setStatus("JSON を読み込めませんでした: " + err.message);
+  }
+  e.target.value = "";
+});
+
+$("copySvg").addEventListener("click", async () => {
+  const spec = collectSpec();
+  if (!spec.text) { setStatus("文字を入力してください。"); return; }
+  try {
+    await navigator.clipboard.writeText(buildSvg(spec));
+    setStatus("SVG をコピーしました。");
+  } catch (e) {
+    setStatus("コピーできませんでした。");
+  }
+});
+
+["text", "shape", "border", "color", "background", "transparentBg", "size"]
+  .forEach(id => $(id).addEventListener("input", update));
+$("transparentBg").addEventListener("change", () => {
+  $("background").disabled = $("transparentBg").checked;
+  update();
+});
+
+// 保存済みの設定があれば復元する（Designer 家族と同じ localStorage 方式）。
+try {
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (saved) applySpec(Object.assign({}, DEFAULTS, JSON.parse(saved)));
+} catch (e) { /* 保存データが壊れていても既定値で起動する */ }
+update();
+</script>
+</body>
+</html>
