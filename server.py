@@ -1,6 +1,7 @@
 """StampMaker のローカルサーバー。
 
-localhost (127.0.0.1:8769) 専用。現在のディレクトリを配信し、
+localhost (127.0.0.1:8769) 専用。静的配信は画面用ファイル（index.html）
+だけに絞り、ディレクトリ一覧は出さない。
 POST /api/stamp?format=svg で stamp_core から SVG を返す。
 """
 
@@ -20,9 +21,23 @@ MAX_BODY = 256 * 1024  # 256KB
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+# 静的配信してよい画面用ファイル。これ以外（ソース・.git 等）は 404 にし、
+# ディレクトリ一覧も出さない。
+STATIC_FILES = {"/index.html"}
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=HERE, **kwargs)
+
+    def send_head(self):
+        parsed = urlparse(self.path)
+        if parsed.path == "/":
+            self.path = "/index.html"
+        elif parsed.path not in STATIC_FILES:
+            self.send_error(404, "not found")
+            return None
+        return super().send_head()
 
     def log_message(self, format, *args):  # noqa: A002 - 標準のシグネチャ
         pass
@@ -72,11 +87,13 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             spec = validate_spec(data)
             svg = build_svg(spec)
-        except StampError as exc:
+            # encode も try の中に入れる。検証を通らない文字が万一残っても
+            # 例外で応答が死なず、400 を返すため。
+            body = svg.encode("utf-8")
+        except (StampError, UnicodeEncodeError) as exc:
             self._send_json(400, {"error": str(exc)})
             return
 
-        body = svg.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
         self.send_header("Content-Disposition", 'attachment; filename="stamp.svg"')

@@ -129,8 +129,12 @@ class StampDialog(QDialog):
             QMessageBox.warning(self, "印影を作れません", str(e))
             return
         path, _ = QFileDialog.getSaveFileName(self, "SVGで保存", "stamp.svg", "SVG (*.svg)")
-        if path:
+        if not path:
+            return
+        try:
             Path(path).write_text(svg, encoding="utf-8")
+        except OSError as e:   # noqa: BLE001  保存失敗は無言にせず利用者に伝える
+            QMessageBox.warning(self, "保存できませんでした", str(e))
 
     def _save_png(self):
         try:
@@ -140,14 +144,22 @@ class StampDialog(QDialog):
             QMessageBox.warning(self, "印影を作れません", str(e))
             return
         path, _ = QFileDialog.getSaveFileName(self, "PNGで保存", "stamp.png", "PNG (*.png)")
-        if path:
+        if not path:
+            return
+        try:
             renderer = QSvgRenderer(svg.encode("utf-8"))
             img = QImage(size, size, QImage.Format_ARGB32)
             img.fill(Qt.transparent)
             p = QPainter(img)
             renderer.render(p)
             p.end()
-            img.save(path, "PNG")
+            saved = img.save(path, "PNG")
+        except Exception as e:   # noqa: BLE001  保存失敗は無言にせず利用者に伝える
+            QMessageBox.warning(self, "保存できませんでした", str(e))
+            return
+        if not saved:
+            QMessageBox.warning(self, "保存できませんでした",
+                                "PNG を保存できませんでした")
 
 
 class StampExtension:

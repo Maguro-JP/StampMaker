@@ -43,6 +43,13 @@ def _has_control_chars(value: str) -> bool:
     return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
 
 
+def _has_invalid_chars(value: str) -> bool:
+    # 単独サロゲートは UTF-8 に encode できず、U+FFFE / U+FFFF は
+    # XML として不正な SVG になるため、どちらも受け付けない。
+    return any(0xD800 <= ord(ch) <= 0xDFFF or ord(ch) in (0xFFFE, 0xFFFF)
+               for ch in value)
+
+
 def _require_str(data: dict, key: str, default: str | None = None) -> str:
     value = data.get(key, default)
     if not isinstance(value, str):
@@ -81,6 +88,8 @@ def validate_spec(data) -> dict:
         raise StampError("text は 4 文字以内である必要があります")
     if _has_control_chars(text):
         raise StampError("text に制御文字を含めることはできません")
+    if _has_invalid_chars(text):
+        raise StampError("text に使用できない文字が含まれています")
 
     shape = _require_str(data, "shape", "circle")
     if shape not in SHAPES:
