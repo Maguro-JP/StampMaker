@@ -1,13 +1,16 @@
-"""報告書 StampMaker 節 A・B・C・D・G の再現試験。
+"""報告書 StampMaker 節 A・B・C・D・G と #6・#7 の再現試験。
 
 A: 単独サロゲート / U+FFFE / U+FFFF が検証を通り応答が死ぬ
 B: 静的配信がリポジトリ丸ごと＋ディレクトリ一覧
 C: 有効な size（例 300）が JSON 読込で保持されない
 D: AtelIer 拡張の保存失敗が伝わらない
 G: 5 文字以上の text で保存が無言で失敗する
+#6: サロゲートペア文字が入力欄で 2 文字までしか入らない（maxlength が UTF-16 単位）
+#7: 座標の丸めが Python（銀行丸め）と JS（0.5 切り上げ）で違い 0.01 ずれる
 """
 import http.client
 import json
+import math
 import os
 import re
 import sys
@@ -21,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "atelier_extension"))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from stamp_core import StampError, build_svg, validate_spec  # noqa: E402
+from stamp_core import StampError, _num, build_svg, validate_spec  # noqa: E402
 
 
 class TestInvalidCharacters(unittest.TestCase):
@@ -160,6 +163,80 @@ class TestIndexHtml(unittest.TestCase):
                 body = m.group(0)
                 self.assertIn("checkTextLength", body,
                               f"{handler} が保存前チェックを呼んでいない")
+
+
+class TestAstralPlaneText(unittest.TestCase):
+    """#6 の土台: コアはサロゲートペア文字も「1 文字」として 4 文字まで受ける"""
+
+    def test_four_astral_chars_accepted(self):
+        spec = validate_spec({"text": "𐮷𐮷𐮷𐮷"})
+        self.assertEqual(len(spec["text"]), 4)
+
+    def test_astral_text_renders_four_cells(self):
+        svg = build_svg({"text": "𐮷𐮷𐮷𐮷"})
+        self.assertEqual(svg.count("<text"), 4)
+
+    def test_five_astral_chars_rejected(self):
+        with self.assertRaises(StampError):
+            validate_spec({"text": "𐮷𐮷𐮷𐮷𐮷"})
+
+
+class TestIndexHtmlAstralInput(unittest.TestCase):
+    """#6: 入力欄が UTF-16 単位の maxlength でサロゲートペア文字を締め出さないこと。
+
+    maxlength は UTF-16 コード単位で数えるため、サロゲートペア文字は
+    1 文字で 2 単位を消費し、maxlength="4" では 2 文字までしか入らない。
+    文字数の制限は JS がコードポイント数で数えて担う（コアと同じ数え方）。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.html = (ROOT / "index.html").read_text(encoding="utf-8")
+
+    def test_text_input_has_no_utf16_maxlength(self):
+        m = re.search(r'<input[^>]*id="text"[^>]*>', self.html)
+        self.assertIsNotNone(m, "text の入力欄が無い")
+        self.assertNotIn("maxlength", m.group(0),
+                         "maxlength は UTF-16 単位で数えるためサロゲートペア文字が入らない")
+
+    def test_js_length_check_counts_code_points(self):
+        self.assertIn("[...spec.text].length", self.html)
+
+
+def _js_num(value):
+    """index.html の num() と同じ意味（Math.round は 0.5 を切り上げる）。"""
+    r = math.floor(value * 100 + 0.5) / 100
+    return str(int(r)) if r == int(r) else repr(r)
+
+
+class TestRoundingParity(unittest.TestCase):
+    """#7: _num の丸めが JS 版と一致し、同じ仕様から同じ SVG になること"""
+
+    def test_tie_values_round_half_up_like_js(self):
+        for value, expected in [(0.125, "0.13"), (0.625, "0.63"),
+                                (5.805, "5.81"), (0.375, "0.38")]:
+            with self.subTest(value=value):
+                self.assertEqual(_num(value), expected)
+
+    def test_known_svg_matches_js_output(self):
+        # size=129 の外枠の線幅 129*0.045=5.805 が JS では 5.81 になる
+        svg = build_svg({"text": "佐", "shape": "circle", "size": 129})
+        self.assertIn('stroke-width="5.81"', svg)
+
+    def test_all_geometry_values_match_js(self):
+        import stamp_core
+        seen = []
+        orig = stamp_core._num
+        stamp_core._num = lambda v: (seen.append(float(v)), orig(v))[1]
+        try:
+            for size in range(128, 2049):
+                for shape in ("circle", "square"):
+                    build_svg({"text": "佐藤鈴木", "shape": shape, "size": size})
+        finally:
+            stamp_core._num = orig
+        self.assertTrue(seen)
+        for v in seen:
+            self.assertEqual(orig(v), _js_num(v), f"value={v!r}")
 
 
 try:

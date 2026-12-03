@@ -40,7 +40,9 @@
 <main>
   <aside aria-label="設定パネル">
     <label for="text">文字（必須・1〜4文字）</label>
-    <input type="text" id="text" maxlength="4" value="佐藤" placeholder="例：佐藤">
+    <!-- maxlength は付けない（UTF-16 単位で数えるため、サロゲートペア文字が
+         2 文字までしか入らなくなる）。文字数は JS がコードポイント数で数える。 -->
+    <input type="text" id="text" value="佐藤" placeholder="例：佐藤">
 
     <div class="row">
       <div>

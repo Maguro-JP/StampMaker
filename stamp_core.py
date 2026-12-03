@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from xml.sax.saxutils import escape
 
@@ -126,8 +127,14 @@ def validate_spec(data) -> dict:
 
 
 def _num(value: float) -> str:
-    """SVG 用の数値を短く整形する（整数は整数のまま）。"""
-    rounded = round(float(value), 2)
+    """SVG 用の数値を短く整形する（整数は整数のまま）。
+
+    丸めは JS 版（index.html の num、Math.round）と同じ 0.5 切り上げにする。
+    Python の round は銀行丸めのため、0.125 や 5.805 などで JS と食い違い、
+    同じ仕様でもサーバー版とブラウザ版で SVG が 0.01 ずれた。
+    対象の値はすべて 0 以上なので、floor(v * 100 + 0.5) が Math.round と一致する。
+    """
+    rounded = math.floor(float(value) * 100 + 0.5) / 100
     if rounded == int(rounded):
         return str(int(rounded))
     return f"{rounded:.2f}".rstrip("0").rstrip(".")
