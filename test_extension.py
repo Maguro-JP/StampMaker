@@ -22,6 +22,15 @@ def _app():
     return QApplication.instance() or QApplication([])
 
 
+class ManifestTest(unittest.TestCase):
+    """extension.json の照合は Qt が無くてもできる（CI で常に働くこと）"""
+
+    def test_manifest(self):
+        spec = json.loads((ROOT / "atelier_extension" / "extension.json").read_text(encoding="utf-8"))
+        self.assertEqual(spec["module"], "stamp_maker.extension")
+        self.assertEqual(spec["attr"], "EXTENSION")
+
+
 @unittest.skipUnless(HAS_QT, "PySide6 が無い環境では拡張の試験をしない")
 class ExtensionShapeTest(unittest.TestCase):
     def test_manifest_and_object(self):

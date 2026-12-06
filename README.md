@@ -14,7 +14,7 @@
 
 ## AtelIer の拡張として使う
 
-AtelIer の拡張としても使えます。**この拡張は AtelIer 本体に同梱されています**（`atelier/bundled/` に核まで入った自己完結パッケージとして入り、AtelIer を起動するだけでメニューが出ます。同梱版が正で、このリポジトリの拡張と中身は同じです）。単体で入れ直す場合は、PowerShell で次を実行すると、拡張の置き場（`C:\ProgramData\AtelIer\extensions\StampMaker\`）へ入ります。
+AtelIer の拡張としても使えます。**この拡張は AtelIer 本体に同梱されています**（`atelier/bundled/` に核まで入った自己完結パッケージとして入り、AtelIer を起動するだけでメニューが出ます）。ただし 2026-12-06 の確認では、同梱版はこのリポジトリの拡張より古く、保存失敗の通知や不正文字の検証・丸めの一致が同梱版に伝わっていません。同梱版の更新は AtelIer 側の作業待ちです。単体で入れ直す場合は、PowerShell で次を実行すると、拡張の置き場（`C:\ProgramData\AtelIer\extensions\StampMaker\`）へ入ります。
 
 ```powershell
 .\atelier_extension\install.ps1
@@ -66,10 +66,10 @@ curl -X POST "http://127.0.0.1:8769/api/stamp?format=svg" \
 ## 検証
 
 ```bash
-python3 -m unittest -v test_stamp_core.py test_extension.py
+python3 -m unittest -v test_stamp_core.py test_extension.py test_bugfixes.py
 ```
 
-（`test_extension.py` は PySide6 と、置き場読み込みの確認のために近くの AtelIer のソースを使います。無い場合はその分だけスキップします。）
+（`test_extension.py` は PySide6 と、置き場読み込みの確認のために近くの AtelIer のソースを使います。無い場合はその分だけスキップします。`test_bugfixes.py` には報告書対応の回帰試験に加え、node がある環境では index.html の JS 実物と Python 版の出力を照合する試験があります。）
 
 ## ファイル構成
 
@@ -79,4 +79,6 @@ python3 -m unittest -v test_stamp_core.py test_extension.py
 - `test_stamp_core.py` — `stamp_core.py` のテスト
 - `atelier_extension/` — AtelIer 拡張（メニューとダイアログ）とインストーラー
 - `test_extension.py` — AtelIer 拡張のテスト
+- `test_bugfixes.py` — 報告書対応の回帰試験（サーバー境界条件・JS 実物の照合を含む）
+- `VERSION` — 現在の版番号（CHANGELOG・タグ・Release と一致させる）
 - `docs/stamp-core.md` — 仕様 `stampmaker.stamp.v1` の詳細

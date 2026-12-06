@@ -31,12 +31,18 @@ def load_core():
     candidates = [here.parent / "stamp_core.py",              # パッケージの中（同梱）
                   here.parents[1] / "stamp_core.py",          # 拡張の置き場 / atelier_extension の直下
                   here.parents[2] / "stamp_core.py"]          # リポジトリの根
+    last_error = None
     for path in candidates:
         if path.is_file():
-            spec = importlib.util.spec_from_file_location("stamp_maker_core", path)
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            return mod
+            try:
+                spec = importlib.util.spec_from_file_location("stamp_maker_core", path)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+            except Exception as e:  # noqa: BLE001  壊れた候補は飛ばして次の候補を試す
+                last_error = e
+    if last_error is not None:
+        raise ImportError(f"stamp_core.py を読み込めませんでした: {last_error}") from last_error
     raise ImportError("stamp_core.py が見つかりません")
 
 
@@ -165,11 +171,18 @@ class StampDialog(QDialog):
 class StampExtension:
     name = "stamp-maker"
 
+    @staticmethod
+    def _open_dialog(window) -> None:
+        try:
+            StampDialog(window).exec()
+        except Exception as e:  # noqa: BLE001  core が無い・壊れている場合も無言にしない
+            QMessageBox.warning(window, "印影を作れません", str(e))
+
     def attach(self, window) -> None:
         menu = QMenu(MENU, window)
         act = QAction("印影を作る…", window)
         act.setToolTip("名前と形・色から印影（はんこ）を作り、SVG / PNG で保存します")
-        act.triggered.connect(lambda _=False: StampDialog(window).exec())
+        act.triggered.connect(lambda _=False: StampExtension._open_dialog(window))
         menu.addAction(act)
         window.menuBar().addMenu(menu)
         window.stamp_maker_menu = menu   # 窓に参照を持たせる（メニューが消えないように）

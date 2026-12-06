@@ -12,7 +12,7 @@ import math
 import re
 from xml.sax.saxutils import escape
 
-__all__ = ["StampError", "FORMAT", "SHAPES", "BORDERS",
+__all__ = ["StampError", "FORMAT", "SHAPES", "BORDERS", "DEFAULTS",
            "validate_spec", "build_svg"]
 
 FORMAT = "stampmaker.stamp.v1"
@@ -22,7 +22,7 @@ BORDERS = ("double", "single")
 
 DEFAULTS = {
     "format": FORMAT,
-    "text": "",
+    "text": "佐藤",
     "shape": "circle",
     "border": "double",
     "color": "#c73e2c",
@@ -92,23 +92,23 @@ def validate_spec(data) -> dict:
     if _has_invalid_chars(text):
         raise StampError("text に使用できない文字が含まれています")
 
-    shape = _require_str(data, "shape", "circle")
+    shape = _require_str(data, "shape", DEFAULTS["shape"])
     if shape not in SHAPES:
         raise StampError(f"shape が不明です: {shape!r}")
 
-    border = _require_str(data, "border", "double")
+    border = _require_str(data, "border", DEFAULTS["border"])
     if border not in BORDERS:
         raise StampError(f"border が不明です: {border!r}")
 
-    color = _validate_hex(data.get("color", "#c73e2c"), "color")
+    color = _validate_hex(data.get("color", DEFAULTS["color"]), "color")
 
-    background = data.get("background", "transparent")
+    background = data.get("background", DEFAULTS["background"])
     if isinstance(background, str) and background.lower() == "transparent":
         background = "transparent"
     else:
         background = _validate_hex(background, "background")
 
-    size = data.get("size", 512)
+    size = data.get("size", DEFAULTS["size"])
     # bool は int のサブクラスなので先に弾く。float の NaN / inf も弾く。
     if isinstance(size, bool) or not isinstance(size, int):
         raise StampError("size は整数である必要があります")

@@ -153,7 +153,8 @@ class TestIndexHtml(unittest.TestCase):
         self.assertIn("throw", body)
 
     def test_save_handlers_check_text_length(self):
-        # G: 各保存ハンドラが buildSvg/fetch の前に文字数チェックと理由表示をする
+        # G: 各保存ハンドラが buildSvg/fetch の前に検証（旧 checkTextLength を
+        # 含む validateSpec 一式）を通し、理由表示をする
         for handler in ["saveSvg", "exportPng", "saveJson", "copySvg"]:
             with self.subTest(handler=handler):
                 m = re.search(
@@ -161,7 +162,7 @@ class TestIndexHtml(unittest.TestCase):
                     self.html, re.S)
                 self.assertIsNotNone(m, f"{handler} ハンドラが見つからない")
                 body = m.group(0)
-                self.assertIn("checkTextLength", body,
+                self.assertIn("validatedSpec", body,
                               f"{handler} が保存前チェックを呼んでいない")
 
 
@@ -395,6 +396,209 @@ class TestExtensionSaveFailureStubbed(unittest.TestCase):
         self.ext.QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (bad, ""))
         self.dlg._save_png()
         self.assertTrue(self.warnings, "PNG 保存失敗が利用者に伝わっていない")
+
+
+@unittest.skipIf(HAS_QT, "実 Qt がある環境ではスタブと競合するため分離する")
+class TestLoadCoreFallback(unittest.TestCase):
+    """L-B2: 最初の候補の core が壊れていても、次の候補で読み込めること"""
+
+    _MODULE_KEYS = TestExtensionSaveFailureStubbed._MODULE_KEYS
+
+    def setUp(self):
+        self._saved_modules = {k: sys.modules.get(k) for k in self._MODULE_KEYS}
+        _install_qt_stubs()
+
+    def tearDown(self):
+        for key, mod in self._saved_modules.items():
+            if mod is None:
+                sys.modules.pop(key, None)
+            else:
+                sys.modules[key] = mod
+
+    def test_broken_first_candidate_falls_through(self):
+        import importlib.util
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d) / "atelier_extension" / "stamp_maker"
+            base.mkdir(parents=True)
+            shutil_src = ROOT / "atelier_extension" / "stamp_maker" / "extension.py"
+            (base / "extension.py").write_text(
+                shutil_src.read_text(encoding="utf-8"), encoding="utf-8")
+            (base / "stamp_core.py").write_text(
+                "raise RuntimeError('broken core')\n", encoding="utf-8")
+            (base.parent / "stamp_core.py").write_text(
+                (ROOT / "stamp_core.py").read_text(encoding="utf-8"),
+                encoding="utf-8")
+            spec = importlib.util.spec_from_file_location(
+                "ext_under_test", base / "extension.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            core = mod.load_core()
+            self.assertTrue(hasattr(core, "build_svg"))
+
+
+class TestServerBoundaries(ServerFixture):
+    """D2: サーバーの境界条件（Content-Length 群・format 欠落・対象外パス）"""
+
+    def raw_post(self, path, headers, body=b""):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.putrequest("POST", path)
+            for k, v in headers.items():
+                conn.putheader(k, v)
+            conn.endheaders(body)
+            res = conn.getresponse()
+            return res.status, res.read()
+        finally:
+            conn.close()
+
+    def test_missing_content_length_is_400(self):
+        status, _ = self.raw_post("/api/stamp?format=svg", {})
+        self.assertEqual(status, 400)
+
+    def test_invalid_content_length_is_400(self):
+        status, _ = self.raw_post("/api/stamp?format=svg",
+                                  {"Content-Length": "abc"})
+        self.assertEqual(status, 400)
+
+    def test_negative_content_length_is_400(self):
+        status, _ = self.raw_post("/api/stamp?format=svg",
+                                  {"Content-Length": "-1"})
+        self.assertEqual(status, 400)
+
+    def test_oversize_content_length_is_413(self):
+        status, _ = self.raw_post("/api/stamp?format=svg",
+                                  {"Content-Length": str(256 * 1024 + 1)})
+        self.assertEqual(status, 413)
+
+    def test_missing_format_is_400(self):
+        body = json.dumps({"text": "佐藤"}).encode("utf-8")
+        status, _ = self.request("POST", "/api/stamp", body=body,
+                                 headers={"Content-Type": "application/json"})
+        self.assertEqual(status, 400)
+
+    def test_post_to_wrong_path_is_404(self):
+        body = json.dumps({"text": "佐藤"}).encode("utf-8")
+        status, _ = self.request("POST", "/api/other?format=svg", body=body,
+                                 headers={"Content-Type": "application/json"})
+        self.assertEqual(status, 404)
+
+
+class TestDefaultsConsistency(unittest.TestCase):
+    """D3: DEFAULTS がそのまま検証を通り、検証の既定値と一致すること"""
+
+    def test_defaults_pass_validation_unchanged(self):
+        import stamp_core
+        spec = validate_spec(dict(stamp_core.DEFAULTS))
+        self.assertEqual(spec, stamp_core.DEFAULTS)
+
+
+class TestIndexHtmlServerErrorFallback(unittest.TestCase):
+    """B1〜B5: index.html の検証とフォールバックの静的回帰検証"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.html = (ROOT / "index.html").read_text(encoding="utf-8")
+
+    def test_js_has_validate_spec(self):
+        self.assertIn("function validateSpec(spec)", self.html)
+
+    def test_save_svg_does_not_fallback_on_http_error(self):
+        m = re.search(r'\$\("saveSvg"\)\.addEventListener\("click",.*?\n\}\);',
+                      self.html, re.S)
+        self.assertIsNotNone(m)
+        body = m.group(0)
+        # 応答が返ったのに !ok の場合は、その場で理由を表示して終わること
+        self.assertIn("サーバーがエラーを返しました", body)
+        # フォールバックは fetch 自体の失敗（catch）の中だけにあること
+        catch_part = body.split("catch", 1)[1]
+        self.assertIn("buildSvg", catch_part)
+        before_catch = body.split("catch", 1)[0]
+        self.assertNotIn("download(new Blob([buildSvg", before_catch)
+
+    def test_update_separates_storage_failure_from_preview(self):
+        m = re.search(r"function update\(\) \{.*?\n\}", self.html, re.S)
+        self.assertIsNotNone(m)
+        body = m.group(0)
+        self.assertIn("validateSpec", body)
+        # localStorage の失敗はプレビューの成否と切り離すこと
+        self.assertIn("try { localStorage.setItem", body)
+
+    def test_export_png_catches_build_errors(self):
+        m = re.search(r'\$\("exportPng"\)\.addEventListener\("click",.*?\n\}\);',
+                      self.html, re.S)
+        self.assertIsNotNone(m)
+        self.assertIn("try", m.group(0))
+        self.assertIn("catch", m.group(0))
+
+    def test_load_json_and_restore_validate(self):
+        self.assertIn("validateSpec(Object.assign({}, DEFAULTS, spec))",
+                      self.html)
+        restore = self.html.split("保存済みの設定があれば復元する", 1)[1]
+        self.assertIn("validateSpec", restore)
+
+
+def _node():
+    import shutil
+    return shutil.which("node")
+
+
+@unittest.skipUnless(_node(), "node が無い環境では JS 実物の試験をしない")
+class TestJsActualExecution(unittest.TestCase):
+    """D5/B2: index.html の JS 実物を node で実行し、Python 版と照合する"""
+
+    @classmethod
+    def setUpClass(cls):
+        html = (ROOT / "index.html").read_text(encoding="utf-8")
+        script = html.split("<script>", 1)[1].split("const $ =", 1)[0]
+        cls.script = script
+
+    def run_js(self, extra):
+        import subprocess
+        code = self.script + "\n" + extra
+        proc = subprocess.run([_node(), "-e", code], capture_output=True,
+                              text=True, timeout=30)
+        return proc
+
+    def test_js_build_svg_matches_python(self):
+        cases = [
+            {"text": "佐藤"},
+            {"text": "佐", "shape": "square", "border": "single", "size": 300},
+            {"text": "佐藤健太", "size": 129, "background": "#FFFFFF",
+             "color": "#ABCDEF"},
+            {"text": "A<", "size": 2048},
+        ]
+        for case in cases:
+            with self.subTest(case=case):
+                js_arg = json.dumps(case, ensure_ascii=False)
+                proc = self.run_js(
+                    f"process.stdout.write(buildSvg(JSON.parse({js_arg!r})))")
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(proc.stdout, build_svg(case))
+
+    def test_js_validate_rejects_bad_specs(self):
+        bad = [
+            {"text": "佐藤", "size": 10},
+            {"text": "佐藤", "size": 99999},
+            {"text": "佐藤", "size": None},
+            {"text": "佐藤", "shape": "hexagon"},
+            {"text": "佐藤", "border": "triple"},
+            {"text": "佐藤", "color": "red"},
+            {"text": "佐藤", "background": "blue"},
+            {"text": ""},
+            {"text": "あいうえお"},
+            {"text": "佐\ufffe"},
+            {"text": "佐藤", "format": "other.v1"},
+        ]
+        for case in bad:
+            with self.subTest(case=case):
+                js_arg = json.dumps(case, ensure_ascii=False)
+                proc = self.run_js(
+                    "try { validateSpec(JSON.parse(" + repr(js_arg) + "));"
+                    " process.stdout.write('OK'); }"
+                    " catch (e) { process.stdout.write('NG'); }")
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(proc.stdout, "NG")
 
 
 if __name__ == "__main__":

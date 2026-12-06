@@ -134,6 +134,47 @@ function charCells(count) {
   if (count === 4) return [[0.19, -0.19, 0.34], [0.19, 0.19, 0.34], [-0.19, -0.19, 0.34], [-0.19, 0.19, 0.34]];
   throw new Error("text は 1〜4 文字である必要があります");
 }
+const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+function validateHex(value, key) {
+  if (typeof value !== "string" || !HEX_RE.test(value)) {
+    throw new Error(key + " は #RRGGBB 形式である必要があります: " + value);
+  }
+  return value.toLowerCase();
+}
+// stamp_core.validate_spec と同じ検証・正規化（JS 版だけ緩くしない）。
+function validateSpec(spec) {
+  if (!spec || typeof spec !== "object") throw new Error("仕様はオブジェクトである必要があります");
+  const fmt = spec.format === undefined ? FORMAT : spec.format;
+  if (fmt !== FORMAT) throw new Error("format は " + FORMAT + " である必要があります");
+  if (spec.text === undefined) throw new Error("text は必須です");
+  if (typeof spec.text !== "string") throw new Error("text は文字列である必要があります");
+  const text = spec.text.trim();
+  if (!text) throw new Error("text は空にできません");
+  const chars = [...text];
+  if (chars.length > 4) throw new Error("text は 4 文字以内である必要があります");
+  for (const ch of chars) {
+    const cp = ch.codePointAt(0);
+    if (cp < 0x20 || cp === 0x7f) throw new Error("text に制御文字を含めることはできません");
+    if ((cp >= 0xd800 && cp <= 0xdfff) || cp === 0xfffe || cp === 0xffff) {
+      throw new Error("text に使用できない文字が含まれています");
+    }
+  }
+  const shape = spec.shape === undefined ? "circle" : spec.shape;
+  if (shape !== "circle" && shape !== "square") throw new Error("shape が不明です: " + shape);
+  const border = spec.border === undefined ? "double" : spec.border;
+  if (border !== "double" && border !== "single") throw new Error("border が不明です: " + border);
+  const color = validateHex(spec.color === undefined ? "#c73e2c" : spec.color, "color");
+  let background = spec.background === undefined ? "transparent" : spec.background;
+  if (typeof background === "string" && background.toLowerCase() === "transparent") {
+    background = "transparent";
+  } else {
+    background = validateHex(background, "background");
+  }
+  const size = spec.size === undefined ? 512 : spec.size;
+  if (!Number.isInteger(size)) throw new Error("size は整数である必要があります");
+  if (size < 128 || size > 2048) throw new Error("size は 128 から 2048 の範囲である必要があります");
+  return { format: FORMAT, text, shape, border, color, background, size };
+}
 function borderElements(spec, size) {
   const color = spec.color;
   const c = size / 2;
@@ -162,7 +203,8 @@ function borderElements(spec, size) {
   }
   return parts;
 }
-function buildSvg(spec) {
+function buildSvg(rawSpec) {
+  const spec = validateSpec(rawSpec);
   const size = spec.size;
   const c = size / 2;
   const parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="' + size + '" height="' + size +
@@ -200,6 +242,14 @@ function collectSpec() {
     size: parseInt($("size").value, 10)
   };
 }
+function validatedSpec() {
+  try {
+    return validateSpec(collectSpec());
+  } catch (e) {
+    setStatus(e.message);
+    return null;
+  }
+}
 function checkTextLength(spec) {
   if (!spec.text) { setStatus("文字を入力してください。"); return false; }
   if ([...spec.text].length > 4) { setStatus("文字は4文字以内にしてください。"); return false; }
@@ -216,16 +266,22 @@ function applySpec(spec) {
   $("background").disabled = $("transparentBg").checked;
 }
 function update() {
-  const spec = collectSpec();
-  if (!spec.text) { setStatus("文字を入力してください。"); return; }
-  if ([...spec.text].length > 4) { setStatus("文字は4文字以内にしてください。"); return; }
+  let spec;
+  try {
+    spec = validateSpec(collectSpec());
+  } catch (e) {
+    setStatus(e.message);
+    return;
+  }
   try {
     $("preview").innerHTML = buildSvg(spec);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(spec));
-    setStatus("プレビューを更新しました。");
   } catch (e) {
     setStatus("プレビューを作れませんでした: " + e.message);
+    return;
   }
+  // 保存の失敗はプレビューの成否とは別扱いにする（B4）。
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(spec)); } catch (e) { /* 保存できなくてもプレビューは使う */ }
+  setStatus("プレビューを更新しました。");
 }
 function download(blob, filename) {
   const a = document.createElement("a");
@@ -253,30 +309,41 @@ document.querySelectorAll("[data-preset]").forEach(btn => {
 });
 
 $("saveSvg").addEventListener("click", async () => {
-  const spec = collectSpec();
-  if (!checkTextLength(spec)) return;
+  const spec = validatedSpec();
+  if (!spec) return;
+  let res;
   try {
-    const res = await fetch("/api/stamp?format=svg", {
+    res = await fetch("/api/stamp?format=svg", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(spec)
     });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || ("サーバーエラー: " + res.status));
-    }
-    download(await res.blob(), "stamp.svg");
-    setStatus("SVG をサーバーから保存しました。");
   } catch (e) {
-    // サーバーが動いていない場合は、ブラウザ内で作った SVG で保存する。
+    // fetch 自体が失敗した場合（サーバーが動いていない場合）だけ、
+    // 検証済みの仕様でブラウザ内生成に切り替える。
     download(new Blob([buildSvg(spec)], { type: "image/svg+xml" }), "stamp.svg");
     setStatus("サーバーに接続できなかったため、ブラウザ内で作った SVG を保存しました。");
+    return;
   }
+  if (!res.ok) {
+    // サーバーが応答した検証エラー等は握り潰さず、理由を表示して終わる。
+    const err = await res.json().catch(() => ({}));
+    setStatus("サーバーがエラーを返しました: " + (err.error || ("サーバーエラー: " + res.status)));
+    return;
+  }
+  download(await res.blob(), "stamp.svg");
+  setStatus("SVG をサーバーから保存しました。");
 });
 
 $("exportPng").addEventListener("click", () => {
-  const spec = collectSpec();
-  if (!checkTextLength(spec)) return;
-  const svg = buildSvg(spec);
+  const spec = validatedSpec();
+  if (!spec) return;
+  let svg;
+  try {
+    svg = buildSvg(spec);
+  } catch (e) {
+    setStatus("PNG を作れませんでした: " + e.message);
+    return;
+  }
   const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
   const img = new Image();
   img.onload = () => {
@@ -295,8 +362,8 @@ $("exportPng").addEventListener("click", () => {
 });
 
 $("saveJson").addEventListener("click", () => {
-  const spec = collectSpec();
-  if (!checkTextLength(spec)) return;
+  const spec = validatedSpec();
+  if (!spec) return;
   download(new Blob([JSON.stringify(spec, null, 2)], { type: "application/json" }), "stamp.json");
   setStatus("JSON を保存しました。");
 });
@@ -307,7 +374,7 @@ $("loadJson").addEventListener("change", async (e) => {
   try {
     const spec = JSON.parse(await file.text());
     if (spec.format && spec.format !== FORMAT) throw new Error("format が stampmaker.stamp.v1 ではありません");
-    applySpec(Object.assign({}, DEFAULTS, spec));
+    applySpec(validateSpec(Object.assign({}, DEFAULTS, spec)));
     update();
     setStatus("JSON を読み込みました。");
   } catch (err) {
@@ -317,8 +384,8 @@ $("loadJson").addEventListener("change", async (e) => {
 });
 
 $("copySvg").addEventListener("click", async () => {
-  const spec = collectSpec();
-  if (!checkTextLength(spec)) return;
+  const spec = validatedSpec();
+  if (!spec) return;
   try {
     await navigator.clipboard.writeText(buildSvg(spec));
     setStatus("SVG をコピーしました。");
@@ -337,8 +404,8 @@ $("transparentBg").addEventListener("change", () => {
 // 保存済みの設定があれば復元する（Designer 家族と同じ localStorage 方式）。
 try {
   const saved = localStorage.getItem(STORAGE_KEY);
-  if (saved) applySpec(Object.assign({}, DEFAULTS, JSON.parse(saved)));
-} catch (e) { /* 保存データが壊れていても既定値で起動する */ }
+  if (saved) applySpec(validateSpec(Object.assign({}, DEFAULTS, JSON.parse(saved))));
+} catch (e) { /* 保存データが壊れている・検証を通らない場合は既定値で起動する */ }
 update();
 </script>
 </body>

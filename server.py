@@ -40,7 +40,9 @@ class Handler(SimpleHTTPRequestHandler):
         return super().send_head()
 
     def log_message(self, format, *args):  # noqa: A002 - 標準のシグネチャ
-        pass
+        # 標準の実装（標準エラーへの出力）を使う。以前は全て捨てていたため、
+        # 404 や 400 が多発してもサーバー側に手がかりが残らなかった。
+        super().log_message(format, *args)
 
     def _send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
