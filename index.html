@@ -330,7 +330,25 @@ $("saveSvg").addEventListener("click", async () => {
     setStatus("サーバーがエラーを返しました: " + (err.error || ("サーバーエラー: " + res.status)));
     return;
   }
-  download(await res.blob(), "stamp.svg");
+  let svg;
+  try {
+    svg = await res.blob();
+    if (svg.type.split(";")[0].trim().toLowerCase() !== "image/svg+xml") {
+      setStatus("サーバーの応答は SVG ではありません。");
+      return;
+    }
+    const doc = new DOMParser().parseFromString(await svg.text(), "image/svg+xml");
+    const root = doc.documentElement;
+    if (root?.localName !== "svg" || root.namespaceURI !== "http://www.w3.org/2000/svg"
+        || doc.querySelector("parsererror")) {
+      setStatus("サーバーの応答は有効な SVG ではありません。");
+      return;
+    }
+  } catch (e) {
+    setStatus("サーバーの SVG を読み取れませんでした。");
+    return;
+  }
+  download(svg, "stamp.svg");
   setStatus("SVG をサーバーから保存しました。");
 });
 
