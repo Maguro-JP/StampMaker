@@ -4,6 +4,7 @@ import os
 import shutil
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -69,6 +70,55 @@ class DialogTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.dlg.current_svg()
         self.assertNotEqual(self.dlg.status.text(), "")
+
+
+    @staticmethod
+    def _ink(image):
+        center = image.width() / 2
+        return {(x, y) for y in range(image.height()) for x in range(image.width())
+                if (x - center) ** 2 + (y - center) ** 2 < (center * .70) ** 2
+                and image.pixelColor(x, y).alpha() > 128}
+
+    def test_preview_centers_single_and_multiletter_ink(self):
+        from PySide6.QtGui import QFontDatabase
+
+        texts = ["H", "HH", "HHH", "HHHH"]
+        if QFontDatabase.families(QFontDatabase.WritingSystem.Japanese):
+            texts += ["田", "田田", "田田田", "田田田田"]
+        for text in texts:
+            with self.subTest(text=text):
+                self.dlg.size.setValue(320)
+                self.dlg.text.setText(text)
+                image = self.dlg.preview.pixmap().toImage()
+                ink = self._ink(image)
+                self.assertGreater(len(ink), 100)
+                cx = sum(x for x, _ in ink) / len(ink)
+                cy = sum(y for _, y in ink) / len(ink)
+                self.assertLess(abs(cx - 160), 16)
+                self.assertLess(abs(cy - 160), 16)
+
+    def test_png_button_matches_preview_and_preserves_svg_contract(self):
+        from PySide6.QtGui import QImage
+        from PySide6.QtWidgets import QPushButton
+        from stamp_maker.extension import QFileDialog
+
+        self.dlg.size.setValue(320)
+        self.dlg.text.setText("H")
+        preview = self.dlg.preview.pixmap().toImage()
+        svg = self.dlg.current_svg()
+        self.assertIn('dominant-baseline="central"', svg)
+        self.assertNotIn("stamp-label-", svg)
+        with TemporaryDirectory() as directory:
+            target = str(Path(directory) / "stamp.png")
+            with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(target, "PNG (*.png)")):
+                button = next(b for b in self.dlg.findChildren(QPushButton) if b.text().startswith("PNG"))
+                button.click()
+            saved = QImage(target)
+            self.assertFalse(saved.isNull())
+            self.assertEqual(saved.size(), preview.size())
+            self.assertEqual(saved.convertToFormat(QImage.Format_RGBA8888),
+                             preview.convertToFormat(QImage.Format_RGBA8888))
+            self.assertEqual(saved.pixelColor(0, 0).alpha(), 0)
 
 
 class DropInLoadTest(unittest.TestCase):

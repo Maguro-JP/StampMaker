@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QImage, QPainter, QPixmap
@@ -44,6 +45,32 @@ def load_core():
     if last_error is not None:
         raise ImportError(f"stamp_core.py を読み込めませんでした: {last_error}") from last_error
     raise ImportError("stamp_core.py が見つかりません")
+
+
+_SVG_TEXT = "{http://www.w3.org/2000/svg}text"
+
+
+def _qt_stamp_renderer(svg: str) -> QSvgRenderer:
+    """Qt の画像用にだけ、文字の SVG 中央座標を Qt のベースラインへ補正する。"""
+    root = ET.fromstring(svg)
+    labels = root.findall(_SVG_TEXT)
+    for i, label in enumerate(labels):
+        label.set("id", f"stamp-label-{i}")
+        # QtSvg は dominant-baseline を無視する。将来対応しても二重補正しない。
+        label.attrib.pop("dominant-baseline", None)
+    measure = QSvgRenderer(ET.tostring(root))
+    if not measure.isValid():
+        raise ValueError("印影を描画できませんでした")
+    for label in labels:
+        y = float(label.attrib["y"])
+        bounds = measure.boundsOnElement(label.attrib["id"])
+        if not bounds.isEmpty():
+            baseline = y + (y - bounds.center().y())
+            label.set("y", f"{baseline:.4f}")
+    result = QSvgRenderer(ET.tostring(root))
+    if not result.isValid():
+        raise ValueError("印影を描画できませんでした")
+    return result
 
 
 class StampDialog(QDialog):
@@ -114,13 +141,12 @@ class StampDialog(QDialog):
 
     def _refresh(self):
         try:
-            svg = self.current_svg()
+            renderer = _qt_stamp_renderer(self.current_svg())
         except Exception as e:   # noqa: BLE001  入力の誤りはプレビューの代わりに理由を出す
             self.status.setText(str(e))
             self.preview.setPixmap(QPixmap())
             return
         self.status.setText("")
-        renderer = QSvgRenderer(svg.encode("utf-8"))
         pix = QPixmap(320, 320)
         pix.fill(Qt.transparent)
         p = QPainter(pix)
@@ -153,7 +179,7 @@ class StampDialog(QDialog):
         if not path:
             return
         try:
-            renderer = QSvgRenderer(svg.encode("utf-8"))
+            renderer = _qt_stamp_renderer(svg)
             img = QImage(size, size, QImage.Format_ARGB32)
             img.fill(Qt.transparent)
             p = QPainter(img)
