@@ -368,19 +368,25 @@ $("saveJson").addEventListener("click", () => {
   setStatus("JSON を保存しました。");
 });
 $("loadJsonBtn").addEventListener("click", () => $("loadJson").click());
+let latestJsonImport = 0;
 $("loadJson").addEventListener("change", async (e) => {
-  const file = e.target.files[0];
+  const input = e.currentTarget;
+  const file = input.files[0];
   if (!file) return;
+  const importId = ++latestJsonImport;
+  // Clear immediately so a second selection, even of the same file, fires change.
+  input.value = "";
   try {
-    const spec = JSON.parse(await file.text());
+    const source = await file.text();
+    if (importId !== latestJsonImport) return;
+    const spec = JSON.parse(source);
     if (spec.format && spec.format !== FORMAT) throw new Error("format が stampmaker.stamp.v1 ではありません");
     applySpec(validateSpec(Object.assign({}, DEFAULTS, spec)));
     update();
     setStatus("JSON を読み込みました。");
   } catch (err) {
-    setStatus("JSON を読み込めませんでした: " + err.message);
+    if (importId === latestJsonImport) setStatus("JSON を読み込めませんでした: " + err.message);
   }
-  e.target.value = "";
 });
 
 $("copySvg").addEventListener("click", async () => {
