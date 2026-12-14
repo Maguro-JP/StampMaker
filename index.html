@@ -148,7 +148,8 @@ function validateSpec(spec) {
   if (fmt !== FORMAT) throw new Error("format は " + FORMAT + " である必要があります");
   if (spec.text === undefined) throw new Error("text は必須です");
   if (typeof spec.text !== "string") throw new Error("text は文字列である必要があります");
-  const text = spec.text.trim();
+  // Compose Japanese voiced kana before counting stamp cells, without changing other scripts.
+  const text = spec.text.trim().replace(/[\u3040-\u30ff][\u3099\u309a]+/gu, kana => kana.normalize("NFC"));
   if (!text) throw new Error("text は空にできません");
   const chars = [...text];
   if (chars.length > 4) throw new Error("text は 4 文字以内である必要があります");

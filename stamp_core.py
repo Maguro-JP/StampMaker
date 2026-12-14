@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from xml.sax.saxutils import escape
 
 __all__ = ["StampError", "FORMAT", "SHAPES", "BORDERS", "DEFAULTS",
@@ -82,7 +83,12 @@ def validate_spec(data) -> dict:
     text = data["text"]
     if not isinstance(text, str):
         raise StampError("text は文字列である必要があります")
-    text = text.strip()
+    # Compose Japanese voiced kana before counting cells, as the web form does.
+    text = re.sub(
+        r"[\u3040-\u30ff][\u3099\u309a]+",
+        lambda match: unicodedata.normalize("NFC", match.group()),
+        text.strip(),
+    )
     if not text:
         raise StampError("text は空にできません")
     if len(text) > 4:
