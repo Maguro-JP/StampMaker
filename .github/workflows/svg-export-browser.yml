@@ -1,0 +1,27 @@
+name: StampMaker SVG export browser check
+
+on:
+  pull_request:
+    paths:
+      - index.html
+      - tests/test_svg_export_browser.py
+      - .github/workflows/svg-export-browser.yml
+
+permissions:
+  contents: read
+
+jobs:
+  svg-export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Test the SVG save button in Chrome
+        run: |
+          export CHROME_BIN="$(command -v google-chrome)"
+          test -x "$CHROME_BIN"
+          "$CHROME_BIN" --version
+          python3 -m unittest discover -s tests -p test_svg_export_browser.py -v
