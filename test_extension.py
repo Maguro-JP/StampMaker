@@ -22,6 +22,24 @@ def _app():
     return QApplication.instance() or QApplication([])
 
 
+def _ink(svg, color, box=None, side=400):
+    """SVG を Qt で描き、color に近い画素の範囲（左, 上, 右, 下。割合）を返す"""
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from PySide6.QtSvg import QSvgRenderer
+    img = QImage(side, side, QImage.Format_ARGB32)
+    img.fill(0)
+    p = QPainter(img)
+    QSvgRenderer(svg.encode("utf-8")).render(p)
+    p.end()
+    want = QColor(color)
+    x0, y0, x1, y1 = [round(v * side) for v in (box or (0, 0, 1, 1))]
+    hit = [(x, y) for y in range(y0, y1) for x in range(x0, x1)
+           for c in (img.pixelColor(x, y),) if c.alpha() > 200 and
+           max(abs(c.red() - want.red()), abs(c.green() - want.green()), abs(c.blue() - want.blue())) < 40]
+    xs, ys = [x / side for x, _ in hit], [y / side for _, y in hit]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
 class ManifestTest(unittest.TestCase):
     """extension.json の照合は Qt が無くてもできる（CI で常に働くこと）"""
 
@@ -70,6 +88,52 @@ class DialogTest(unittest.TestCase):
             self.dlg.current_svg()
         self.assertNotEqual(self.dlg.status.text(), "")
 
+    def test_enter_in_a_field_presses_no_button(self):
+        """欄で Enter を押しただけで、置いて閉じたり保存の窓が開いたりしない"""
+        app = _app()
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QFileDialog
+        from unittest import mock
+        self.dlg.show()
+        self.dlg.text.setFocus()
+        app.processEvents()
+        with mock.patch.object(QFileDialog, "getSaveFileName", return_value=("", "")) as asked:
+            QTest.keyClick(self.dlg.text, Qt.Key_Return)
+        asked.assert_not_called()
+
+    def test_long_reason_does_not_widen_the_window(self):
+        app = _app()
+        self.dlg.show()
+        app.processEvents()
+        width = self.dlg.sizeHint().width()
+        self.dlg.color.setText("長い値" * 60)
+        self.assertLessEqual(self.dlg.sizeHint().width(), width)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "書ける大きさの上限で空きの無いディスクの代わりにする")
+    def test_failed_save_keeps_the_old_file_and_warns(self):
+        import resource
+        from unittest import mock
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+        limit = resource.getrlimit(resource.RLIMIT_FSIZE)
+        for kind in ("svg", "png"):
+            with self.subTest(kind=kind), TemporaryDirectory() as d:
+                target = Path(d) / f"前の絵.{kind}"
+                target.write_bytes(b"previous")
+                with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")), \
+                        mock.patch.object(QMessageBox, "warning") as warned:
+                    resource.setrlimit(resource.RLIMIT_FSIZE, (64, limit[1]))
+                    try:
+                        getattr(self.dlg, f"_save_{kind}")()
+                    finally:
+                        resource.setrlimit(resource.RLIMIT_FSIZE, limit)
+                    warned.assert_called_once()
+                    self.assertEqual(target.read_bytes(), b"previous")
+                    getattr(self.dlg, f"_save_{kind}")()   # 書けるときは替わり、保存できたことが出る
+                    warned.assert_called_once()
+                self.assertNotEqual(target.read_bytes(), b"previous")
+                self.assertIn("保存しました", self.dlg.status.text())
+
 
 class DropInLoadTest(unittest.TestCase):
     """本体（AtelIer）の load_dropins で、インストールした形のフォルダが登録できること"""
@@ -108,8 +172,14 @@ class PlaceOnCanvasTest(unittest.TestCase):
                 return True
         win = Window()
         dlg = StampDialog(win)
+        dlg.text.setText("H")
         self.press(dlg)
-        self.assertEqual(win.got, [(dlg.current_svg(), "印影")])
+        (svg, name), = win.got
+        self.assertEqual(name, "印影")
+        self.assertIn(">H</text>", svg)
+        # Qt は dominant-baseline を無視するので、字の y を直して渡さないと、キャンバスで字が枠の上に寄る
+        _, top, _, bottom = _ink(svg, "#c73e2c", (0.35, 0.2, 0.65, 0.8))
+        self.assertAlmostEqual((top + bottom) / 2, 0.5, delta=0.02)
         self.assertEqual(dlg.result(), StampDialog.Accepted)
         old = QMainWindow()
         with self.assertRaises(StopIteration):

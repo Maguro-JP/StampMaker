@@ -11,12 +11,12 @@ import importlib.util
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QIODevice, QSaveFile, Qt
 from PySide6.QtGui import QAction, QImage, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSpinBox,
-                               QVBoxLayout)
+                               QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSizePolicy,
+                               QSpinBox, QVBoxLayout)
 
 MENU = "スタンプデザイン"
 
@@ -46,6 +46,40 @@ def load_core():
     raise ImportError("stamp_core.py が見つかりません")
 
 
+def _write_file(path: str, write) -> None:
+    """write(置き場) で書く。途中で書けなくなったら（空きが無いなど）、前からあるファイルを残して OSError を上げる。
+    直に書くと、前のファイルが欠けた物に替わり、PNG では書けたことになって知らせも出なかった"""
+    out = QSaveFile(path)
+    out.setDirectWriteFallback(True)   # フォルダーに新しいファイルを作れない所でも、今あるファイルには書けるようにする
+    if not out.open(QIODevice.OpenModeFlag.WriteOnly):
+        raise OSError(f"{path}\n{out.errorString()}")
+    if not write(out):
+        reason = out.errorString()
+        out.cancelWriting()
+        out.commit()
+        raise OSError(f"{path}\n{reason}")
+    if not out.commit():
+        raise OSError(f"{path}\n{out.errorString()}")
+
+
+def _centered_for_canvas(svg: str) -> str:
+    """AtelIer のキャンバスは Qt の SVG で描く。Qt は dominant-baseline を無視し、字が上へずれて枠に寄るので、
+    描いた字の高さの真ん中が元の位置に来るように y を直した SVG を渡す（保存する SVG は変えない）"""
+    import xml.etree.ElementTree as ET
+    ET.register_namespace("", "http://www.w3.org/2000/svg")
+    root = ET.fromstring(svg)
+    texts = root.findall("{http://www.w3.org/2000/svg}text")
+    for i, text in enumerate(texts):
+        text.set("id", f"stamp-char-{i}")
+        text.attrib.pop("dominant-baseline", None)
+    drawn = QSvgRenderer(ET.tostring(root))
+    for text in texts:
+        box, y = drawn.boundsOnElement(text.get("id")), float(text.get("y"))
+        if not box.isEmpty():
+            text.set("y", f"{2 * y - box.center().y():.4f}")
+    return ET.tostring(root, encoding="unicode")
+
+
 class StampDialog(QDialog):
     """印影の仕様を選び、プレビューを見て、SVG / PNG で保存するダイアログ"""
 
@@ -72,6 +106,10 @@ class StampDialog(QDialog):
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setMinimumSize(320, 320)
         self.status = QLabel("")
+        # 長い値を入れたときの理由の文で、窓が画面より広がらないようにする
+        self.status.setTextFormat(Qt.PlainText)
+        self.status.setWordWrap(True)
+        self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         save_svg = QPushButton("SVGで保存…")
         save_png = QPushButton("PNGで保存…")
         close = QPushButton("閉じる")
@@ -92,6 +130,9 @@ class StampDialog(QDialog):
         lay.addWidget(self.preview)
         lay.addWidget(self.status)
         lay.addLayout(row)
+        # 欄で Enter を押しただけで、置いて閉じたり保存の窓が開いたりしないようにする
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
         for w in (self.text, self.color, self.background):
             w.textChanged.connect(self._refresh)
         for w in (self.shape, self.border):
@@ -139,7 +180,7 @@ class StampDialog(QDialog):
         except Exception as e:   # noqa: BLE001
             QMessageBox.warning(self, "印影を作れません", str(e))
             return
-        if self.parent().place_svg(svg, "印影"):
+        if self.parent().place_svg(_centered_for_canvas(svg), "印影"):
             self.accept()
 
     def _save_svg(self):
@@ -152,9 +193,12 @@ class StampDialog(QDialog):
         if not path:
             return
         try:
-            Path(path).write_text(svg, encoding="utf-8")
+            data = svg.encode("utf-8")
+            _write_file(path, lambda out: out.write(data) == len(data))
         except OSError as e:   # noqa: BLE001  保存失敗は無言にせず利用者に伝える
             QMessageBox.warning(self, "保存できませんでした", str(e))
+            return
+        self.status.setText("SVG を保存しました")
 
     def _save_png(self):
         try:
@@ -173,13 +217,11 @@ class StampDialog(QDialog):
             p = QPainter(img)
             renderer.render(p)
             p.end()
-            saved = img.save(path, "PNG")
+            _write_file(path, lambda out: img.save(out, "PNG"))
         except Exception as e:   # noqa: BLE001  保存失敗は無言にせず利用者に伝える
             QMessageBox.warning(self, "保存できませんでした", str(e))
             return
-        if not saved:
-            QMessageBox.warning(self, "保存できませんでした",
-                                "PNG を保存できませんでした")
+        self.status.setText("PNG を保存しました")
 
 
 class StampExtension:
