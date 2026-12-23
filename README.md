@@ -14,13 +14,17 @@
 
 ## AtelIer の拡張として使う
 
-AtelIer の拡張としても使えます。**この拡張は AtelIer 本体に同梱されています**（`atelier/bundled/` に核まで入った自己完結パッケージとして入り、AtelIer を起動するだけでメニューが出ます）。ただし 2026-12-06 の確認では、同梱版はこのリポジトリの拡張より古く、保存失敗の通知や不正文字の検証・丸めの一致が同梱版に伝わっていません。同梱版の更新は AtelIer 側の作業待ちです。単体で入れ直す場合は、PowerShell で次を実行すると、拡張の置き場（`C:\ProgramData\AtelIer\extensions\StampMaker\`）へ入ります。
+AtelIer の拡張としても使えます。AtelIer は道具だけを持ち、この拡張は同梱していません。AtelIer の「ヘルプ」→「拡張（各 Designer）」から入れるか、PowerShell で次を実行すると、拡張の置き場（`C:\ProgramData\AtelIer\extensions\StampMaker\`）へ入ります。
 
 ```powershell
 .\atelier_extension\install.ps1
 ```
 
 AtelIer を起動すると「スタンプデザイン」のメニューが出て、印影を作るダイアログでプレビューを見ながら SVG / PNG で保存できます。
+
+### 開発の分担
+
+はんこ・スタンプの形の作り込みは、このリポジトリだけで育てます。AtelIer には入れません（AtelIer は道具だけを持ちます）。
 
 ## 起動方法
 
